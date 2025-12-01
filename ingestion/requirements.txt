@@ -3,5 +3,6 @@ uvicorn
 yfinance
 feedparser
 curl_cffi
+requests
 pandas
 pydantic
