@@ -1,6 +1,7 @@
-fastapi
 uvicorn
 yfinance
-GoogleNews
+feedparser
+requests
 pandas
 pydantic
+fastapi
