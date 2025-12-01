@@ -1,5 +1,5 @@
 from fastapi import FastAPI
-from services.market_data import get_market_data
+from services.market_data import get_market_data, get_market_movers
 from services.news_data import get_news_data
 import os
 import uvicorn
@@ -10,12 +10,17 @@ app = FastAPI(title="Finance Ingestion Service")
 def health_check():
     return {"status": "Ingestion Service Ready"}
 
+@app.get("/market-movers")
+def get_movers():
+    """Returns the list of top stocks to scan."""
+    return {"tickers": get_market_movers()}
+
 @app.get("/fetch/{ticker}")
 def fetch_ticker_data(ticker: str):
     """
-    Aggregates market data and news for a specific ticker.
+    Aggregates market data, options, and news for a specific ticker.
     """
-    # 1. Get Stock Price & Volatility
+    # 1. Get Stock Price, Volatility & Options
     market = get_market_data(ticker)
     
     # 2. Get News Headlines
