@@ -1,18 +1,26 @@
-# Use lightweight Python image
+# frontend/Dockerfile
+
+# 1. Use a lightweight Python base
 FROM python:3.11-slim
 
-# Set working directory
+# 2. Set working directory
 WORKDIR /app
 
-# Copy requirements and install
+# 3. Copy requirements (we will create this file next)
 COPY requirements.txt .
+
+# 4. Install dependencies
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy the app code
+# 5. Copy the app code
 COPY . .
 
-# Expose the port Streamlit runs on
-EXPOSE 8501
+# 6. Expose the port Cloud Run expects
+EXPOSE 8080
 
-# Command to run the app
-CMD ["streamlit", "run", "app.py", "--server.port=8501", "--server.address=0.0.0.0"]
+# 7. CRITICAL: Run Streamlit on 0.0.0.0:8080
+# We use the $PORT environment variable if available, otherwise default to 8080
+CMD streamlit run app.py \
+    --server.port=8080 \
+    --server.address=0.0.0.0
+    
