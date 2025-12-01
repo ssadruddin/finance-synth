@@ -1,37 +1,78 @@
 import google.generativeai as genai
 import os
 import json
+import re
 
 # Configure Gemini
-# We will inject this API Key via Google Cloud Secrets later
 genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
+
+def extract_json(text):
+    """
+    Robustly finds JSON in a string, even if Gemini adds markdown or chatter.
+    """
+    try:
+        # 1. Try direct parse
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+
+    # 2. Regex to find the first { ... } block
+    match = re.search(r'\{.*\}', text, re.DOTALL)
+    if match:
+        try:
+            return json.loads(match.group(0))
+        except:
+            pass
+    
+    return None
 
 def generate_synthesis(ticker: str, news_text: str, technicals: str):
     """
-    Sends data to Gemini 1.5 Flash to get a Buy/Sell synthesis.
+    Sends data to Gemini 2.5 Flash-Lite to get a Buy/Sell synthesis.
     """
-    model = genai.GenerativeModel('gemini-1.5-flash')
+    # Updated to the newer, more stable model
+    model = genai.GenerativeModel('gemini-2.5-flash-lite')
     
     prompt = f"""
-    Act as a Hedge Fund Manager. 
-    Analyze the following data for Ticker: {ticker}
+    Role: Hedge Fund Analyst.
+    Task: Analyze {ticker} based ONLY on the data below.
     
-    1. Technical Indicators: {technicals}
-    2. Recent News Summaries: {news_text}
+    Data:
+    - Technicals: {technicals}
+    - News: {news_text}
     
-    Output a JSON object ONLY:
+    Output Format: JSON ONLY. No markdown. No conversational text.
+    Structure:
     {{
-        "signal": "BUY" or "SELL" or "NEUTRAL",
-        "confidence": (0-100),
-        "reasoning": "Keep it punchy. Max 2 sentences."
+        "signal": "BUY" | "SELL" | "NEUTRAL",
+        "confidence": <int 0-100>,
+        "reasoning": "<string max 20 words>"
     }}
     """
     
     try:
+        # Check if Key is present
+        if not os.getenv("GEMINI_API_KEY"):
+            print("CRITICAL: GEMINI_API_KEY is missing in environment variables.")
+            return {"signal": "ERROR", "reasoning": "Server Config Error: API Key missing"}
+
         response = model.generate_content(prompt)
-        # Clean up code blocks if the model adds them
-        clean_text = response.text.replace("```json", "").replace("```", "")
-        return json.loads(clean_text)
+        
+        # Check for blocked responses (Safety filters)
+        if not response.parts:
+            print(f"Gemini Blocked Response: {response.prompt_feedback}")
+            return {"signal": "NEUTRAL", "reasoning": "AI Safety Filter triggered."}
+
+        raw_text = response.text
+        data = extract_json(raw_text)
+        
+        if not data:
+            print(f"JSON Parse Failed. Raw Output: {raw_text}")
+            return {"signal": "ERROR", "reasoning": "AI Output format invalid"}
+            
+        return data
+
     except Exception as e:
-        return {"error": str(e), "signal": "ERROR"}
-      
+        print(f"Gemini API Error: {str(e)}")
+        # Return the actual error to the UI for debugging
+        return {"signal": "ERROR", "reasoning": f"AI Error: {str(e)}"}
