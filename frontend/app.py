@@ -1,25 +1,11 @@
 import streamlit as st
-import pandas as pd
+import os
 
-st.set_page_config(page_title="Finance Synth", layout="wide")
+st.set_page_config(layout="wide", page_title="Finance Synth")
 
-st.title("💸 Financial Data Synthesizer")
-st.markdown("### Powered by Google Cloud Run & GitHub Actions")
+st.title("Finance Synthesis Engine 🚀")
+st.write("Current Status: System Online")
 
-# Dummy Data for MVP check
-data = {
-    "Ticker": ["AAPL", "GOOGL", "TSLA", "NVDA"],
-    "Sentiment": ["Bullish", "Neutral", "Bearish", "Strong Bull"],
-    "Score": [0.8, 0.5, -0.6, 0.95]
-}
-df = pd.DataFrame(data)
-
-col1, col2 = st.columns(2)
-
-with col1:
-    st.subheader("Market Pulse")
-    st.dataframe(df)
-
-with col2:
-    st.subheader("Sentiment Visualization")
-    st.bar_chart(df.set_index("Ticker")["Score"])
+# Debugging info (Safe to show in MVP)
+port = os.environ.get("PORT", "Not Set")
+st.info(f"Container running on port: {port}")
