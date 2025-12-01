@@ -1,25 +1,31 @@
-from GoogleNews import GoogleNews
-import datetime
+import feedparser
+import urllib.parse
 
 def get_news_data(ticker: str):
     """
-    Fetches top 5 news headlines for the ticker from the last 7 days.
+    Fetches top news using Google News RSS Feed (More robust than scraping).
     """
     try:
-        # Setup GoogleNews with 'en' language and period '7d'
-        googlenews = GoogleNews(lang='en', period='7d')
-        googlenews.search(f"{ticker} stock")
+        # Encode ticker for URL (e.g., "NVDA stock")
+        query = urllib.parse.quote(f"{ticker} stock news")
+        rss_url = f"https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en"
         
-        results = googlenews.result()
+        feed = feedparser.parse(rss_url)
         
+        if not feed.entries:
+            return "No news found via RSS."
+
         # Extract top 5 headlines
         headlines = []
-        # Safe slice in case results < 5
-        limit = min(5, len(results))
-        for item in results[:limit]:
-            headlines.append(f"- {item['title']} ({item['date']})")
+        limit = min(5, len(feed.entries))
+        
+        for item in feed.entries[:limit]:
+            # RSS dates are often in 'published' field
+            date_str = item.get('published', 'Unknown Date')
+            headlines.append(f"- {item.title} ({date_str})")
             
         return "\n".join(headlines)
+        
     except Exception as e:
         print(f"Error fetching news: {e}")
         return f"Error fetching news: {str(e)}"
