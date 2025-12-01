@@ -1,9 +1,12 @@
 import yfinance as yf
 import pandas as pd
-import requests
+from curl_cffi import requests as c_requests
 
 # Hardcoded list of market movers for the MVP Scanner
-TOP_TICKERS = ["NVDA", "TSLA", "AAPL", "AMD", "MSFT", "GOOGL", "AMZN", "META", "NFLX", "INTC", "COIN", "PLTR", "GME", "AMC", "DIS", "BA", "SPY", "QQQ", "IWM", "VXX"]
+TOP_TICKERS = [
+    "NVDA", "TSLA", "AAPL", "AMD", "MSFT", "GOOGL", "AMZN", "META", "NFLX", "INTC", 
+    "COIN", "PLTR", "GME", "AMC", "DIS", "BA", "SPY", "QQQ", "IWM", "VXX"
+]
 
 def get_market_movers():
     """Returns the list of stocks to scan."""
@@ -11,26 +14,24 @@ def get_market_movers():
 
 def _get_session():
     """
-    Creates a session with a fake User-Agent to avoid 429 blocks from Yahoo.
+    Creates a session that impersonates a real Chrome browser (JA3 Fingerprint).
+    This bypasses Yahoo's 429/Bot detection.
     """
-    session = requests.Session()
-    session.headers.update({
-        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-    })
-    return session
+    return c_requests.Session(impersonate="chrome")
 
 def get_options_data(ticker: str):
     """
-    Fetches basic options statistics.
+    Fetches basic options statistics using the secure session.
     """
     try:
         # Pass the custom session to yfinance
         stock = yf.Ticker(ticker, session=_get_session())
         
-        # Get nearest expiration date
+        # Check if options exist
         if not stock.options:
             return {"status": "No options chain found"}
             
+        # Get nearest expiration date
         date = stock.options[0]
         opt = stock.option_chain(date)
         
@@ -38,6 +39,7 @@ def get_options_data(ticker: str):
         puts = opt.puts
         
         # Calculate Put/Call Ratio (Volume based)
+        # Avoid division by zero
         call_vol = calls['volume'].sum() or 1
         put_vol = puts['volume'].sum() or 0
         pc_ratio = round(put_vol / call_vol, 2)
@@ -55,7 +57,7 @@ def get_options_data(ticker: str):
 
 def get_market_data(ticker: str):
     """
-    Fetches OHLCV data and calculates basic technicals.
+    Fetches OHLCV data, calculates Volatility, and merges Options Data.
     """
     try:
         # Pass the custom session
@@ -65,10 +67,11 @@ def get_market_data(ticker: str):
         if df.empty:
             return {"error": "No data found (Possible 429 Block)"}
         
+        # Calculate Volatility (Standard Deviation of Close price)
         volatility = df['Close'].std()
         latest = df.iloc[-1]
         
-        # Merge Options Data
+        # Fetch Options Data
         options = get_options_data(ticker)
         
         return {

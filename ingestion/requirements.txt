@@ -1,7 +1,7 @@
+fastapi
 uvicorn
 yfinance
 feedparser
-requests
+curl_cffi
 pandas
 pydantic
-fastapi

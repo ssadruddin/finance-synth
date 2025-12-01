@@ -2,71 +2,81 @@ import streamlit as st
 import requests
 import os
 import pandas as pd
-import json
 
 # --- CONFIGURATION ---
 # We hardcode the URL you provided (or use env var if set)
 BACKEND_URL = os.getenv("BACKEND_URL", "https://finance-backend-1014670225936.us-east1.run.app")
 
 st.set_page_config(layout="wide", page_title="Finance Synth")
+st.title("🚀 Market Intelligence Dashboard")
 
-# --- UI HEADER ---
-st.title("🤖 AI Finance Synthesis Engine")
-st.markdown(f"**Status:** Connected to Brain at `{BACKEND_URL}`")
+# --- TABS ---
+tab_dashboard, tab_single = st.tabs(["🔥 Top Opportunities", "🔍 Deep Dive"])
 
-# --- SIDEBAR INPUTS ---
-with st.sidebar:
-    st.header("Analysis Parameters")
-    ticker = st.text_input("Enter Ticker Symbol", value="NVDA").upper()
+# --- TAB 1: DASHBOARD ---
+with tab_dashboard:
+    st.write("Scans Top 20 Market Movers & Options Activity")
     
-    st.markdown("---")
-    st.caption("Data Sources:")
-    st.checkbox("Market Data (Yahoo)", value=True, disabled=True)
-    st.checkbox("News Sentiment (Google)", value=True, disabled=True)
-    
-    analyze_btn = st.button("Generate Synthesis", type="primary")
-
-# --- MAIN LOGIC ---
-if analyze_btn:
-    if not ticker:
-        st.error("Please enter a ticker.")
-    else:
-        # Create tabs for organization
-        tab1, tab2, tab3 = st.tabs(["🛡️ Synthesis", "📊 Market Data", "📰 Raw News"])
-        
-        with tab1:
-            with st.spinner(f"📡 Intercepting data for {ticker}..."):
-                try:
-                    # 1. CALL THE BACKEND
-                    payload = {"ticker": ticker}
-                    response = requests.post(f"{BACKEND_URL}/analyze", json=payload, timeout=60)
+    if st.button("Scan Market", type="primary"):
+        with st.spinner("Scanning market movers... (This takes ~30 seconds)"):
+            try:
+                response = requests.get(f"{BACKEND_URL}/dashboard", timeout=120)
+                if response.status_code == 200:
+                    data = response.json().get("top_stocks", [])
                     
-                    if response.status_code == 200:
-                        data = response.json()
-                        
-                        # Display the AI Signal
-                        signal = data.get("signal", "NEUTRAL")
-                        confidence = data.get("confidence", 0)
-                        color = "green" if signal == "BUY" else "red" if signal == "SELL" else "gray"
-                        
-                        st.markdown(f"""
-                        <div style="padding: 20px; border-radius: 10px; border: 2px solid {color}; text-align: center;">
-                            <h1 style="color: {color}; margin:0;">{signal}</h1>
-                            <h3 style="margin:0;">Confidence: {confidence}%</h3>
-                        </div>
-                        """, unsafe_allow_html=True)
-                        
-                        st.subheader("Reasoning")
-                        st.write(data.get("reasoning", "No reasoning provided."))
-                        
-                    else:
-                        st.error(f"Backend Error: {response.text}")
-                        
-                except Exception as e:
-                    st.error(f"Connection Failed: {e}")
+                    if not data:
+                        st.warning("No data returned. Check backend logs.")
+                    
+                    # Layout: 3 Columns
+                    cols = st.columns(3)
+                    for i, item in enumerate(data):
+                        with cols[i % 3]:
+                            # Color Coding
+                            signal = item.get('signal', 'NEUTRAL')
+                            color = "green" if signal == "BUY" else "red" if signal == "SELL" else "gray"
+                            
+                            with st.container(border=True):
+                                st.markdown(f"### {item['ticker']} ${item.get('price', 'N/A')}")
+                                st.markdown(f"<h2 style='color:{color}'>{signal}</h2>", unsafe_allow_html=True)
+                                st.progress(item.get('confidence', 0) / 100)
+                                st.caption(item.get('reasoning', ''))
+                                
+                                # Options Data
+                                opt = item.get("options", {})
+                                if opt and "put_call_ratio" in opt:
+                                    st.divider()
+                                    st.write("**Options Signal**")
+                                    st.write(f"P/C Ratio: `{opt['put_call_ratio']}`")
+                                    st.write(f"Sentiment: **{opt['sentiment']}**")
 
-        # Placeholder tabs for now (populated in next phase)
-        with tab2:
-            st.info("Raw market data visualization coming in MVP Phase 2")
-        with tab3:
-            st.info("Raw news feed coming in MVP Phase 2")
+                else:
+                    st.error(f"Dashboard scan failed: {response.text}")
+            except Exception as e:
+                st.error(f"Connection Error: {e}")
+
+# --- TAB 2: SINGLE STOCK ---
+with tab_single:
+    ticker = st.text_input("Enter Ticker", value="NVDA").upper()
+    if st.button("Analyze Ticker"):
+        with st.spinner(f"Analyzing {ticker}..."):
+            try:
+                response = requests.post(f"{BACKEND_URL}/analyze", json={"ticker": ticker}, timeout=60)
+                if response.status_code == 200:
+                    data = response.json()
+                    
+                    signal = data.get("signal", "NEUTRAL")
+                    color = "green" if signal == "BUY" else "red" if signal == "SELL" else "gray"
+                    
+                    st.markdown(f"# {signal} ({data.get('confidence')}%)")
+                    st.write(data.get("reasoning"))
+                    
+                    # Show Options Data if available in single view
+                    if "options" in data:
+                         st.info(f"Options Data: {data['options']}")
+
+                    with st.expander("Show Raw Data"):
+                        st.json(data)
+                else:
+                    st.error("Error analyzing ticker")
+            except Exception as e:
+                st.error(f"Error: {e}")
