@@ -50,3 +50,26 @@ jobs:
           region: ${{ env.REGION }}
           image: ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/${{ env.SERVICE_NAME }}:${{ github.sha }}
           flags: '--allow-unauthenticated' # Makes the frontend public
+
+            # ... (Previous steps for Frontend) ...
+
+      # 5. Build and Push Backend
+      - name: Build and Push Backend
+        run: |-
+          docker build -t ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/backend:latest ./backend
+          docker push ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/backend:latest
+
+      # 6. Deploy Backend to Cloud Run (Internal Service)
+      - name: Deploy Backend to Cloud Run
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: finance-backend
+          image: ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/backend:latest
+          region: ${{ env.REGION }}
+          # We define the bucket name env var here
+          env_vars: |
+            GCS_BUCKET_NAME=${{ secrets.GCP_PROJECT_ID }}-data-lake
+            GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}
+          flags: '--allow-unauthenticated' 
+          # NOTE: We are leaving it public for 10 minutes to test it, 
+          # then we will lock it down to "internal only".
