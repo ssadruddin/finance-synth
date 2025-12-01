@@ -3,27 +3,23 @@ name: Build and Deploy to Cloud Run
 on:
   push:
     branches: [ "main" ]
-    paths-ignore:
-      - 'infra/**' # Don't re-deploy if we only change Terraform files
 
 env:
   REGION: us-east1
-  # This must match the name we created in Terraform (google_artifact_registry_repository)
-  GAR_REPO: finance-synth-repo 
-  SERVICE_NAME: finance-frontend
+  GAR_REPO: finance-synth-repo
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
     permissions:
       contents: 'read'
-      id-token: 'write' # REQUIRED for Google Workload Identity
+      id-token: 'write'
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      # 1. Authenticate to Google Cloud using your Secrets
+      # 1. Authenticate to Google Cloud
       - name: Google Auth
         id: auth
         uses: 'google-github-actions/auth@v2'
@@ -31,45 +27,53 @@ jobs:
           workload_identity_provider: '${{ secrets.GCP_WIF_PROVIDER }}'
           service_account: '${{ secrets.GCP_SA_EMAIL }}'
 
-      # 2. Configure Docker to talk to Google
+      # 2. Configure Docker
       - name: Docker Auth
         run: |-
           gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
 
-      # 3. Build the Container (The Frontend)
-      - name: Build and Push Container
+      # --- SERVICE 1: FRONTEND ---
+      - name: Build and Push Frontend
         run: |-
-          docker build -t ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/${{ env.SERVICE_NAME }}:${{ github.sha }} ./frontend
-          docker push ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/${{ env.SERVICE_NAME }}:${{ github.sha }}
+          docker build -t ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/frontend:latest ./frontend
+          docker push ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/frontend:latest
 
-      # 4. Deploy to Cloud Run
-      - name: Deploy to Cloud Run
+      - name: Deploy Frontend
         uses: google-github-actions/deploy-cloudrun@v2
         with:
-          service: ${{ env.SERVICE_NAME }}
+          service: finance-frontend
+          image: ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/frontend:latest
           region: ${{ env.REGION }}
-          image: ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/${{ env.SERVICE_NAME }}:${{ github.sha }}
-          flags: '--allow-unauthenticated' # Makes the frontend public
+          flags: '--allow-unauthenticated'
 
-            # ... (Previous steps for Frontend) ...
-
-      # 5. Build and Push Backend
+      # --- SERVICE 2: BACKEND (The Brain) ---
       - name: Build and Push Backend
         run: |-
           docker build -t ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/backend:latest ./backend
           docker push ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/backend:latest
 
-      # 6. Deploy Backend to Cloud Run (Internal Service)
-      - name: Deploy Backend to Cloud Run
+      - name: Deploy Backend
         uses: google-github-actions/deploy-cloudrun@v2
         with:
           service: finance-backend
           image: ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/backend:latest
           region: ${{ env.REGION }}
-          # We define the bucket name env var here
+          # We pass the bucket name and API key to the container here
           env_vars: |
             GCS_BUCKET_NAME=${{ secrets.GCP_PROJECT_ID }}-data-lake
             GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}
-          flags: '--allow-unauthenticated' 
-          # NOTE: We are leaving it public for 10 minutes to test it, 
-          # then we will lock it down to "internal only".
+          flags: '--allow-unauthenticated'
+
+      # --- SERVICE 3: INGESTION (The Gatherer) ---
+      - name: Build and Push Ingestion
+        run: |-
+          docker build -t ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/ingestion:latest ./ingestion
+          docker push ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/ingestion:latest
+
+      - name: Deploy Ingestion
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: finance-ingestion
+          image: ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/ingestion:latest
+          region: ${{ env.REGION }}
+          flags: '--allow-unauthenticated'

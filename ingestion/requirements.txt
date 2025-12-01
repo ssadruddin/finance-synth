@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+yfinance
+GoogleNews
+pandas
+pydantic
