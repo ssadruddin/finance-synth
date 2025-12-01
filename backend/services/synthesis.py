@@ -28,9 +28,10 @@ def extract_json(text):
 
 def generate_synthesis(ticker: str, news_text: str, technicals: str):
     """
-    Sends data to Gemini 1.5 Flash to get a Buy/Sell synthesis.
+    Sends data to Gemini 2.5 Flash-Lite to get a Buy/Sell synthesis.
     """
-    model = genai.GenerativeModel('gemini-1.5-flash')
+    # Updated to the newer, more stable model
+    model = genai.GenerativeModel('gemini-2.5-flash-lite')
     
     prompt = f"""
     Role: Hedge Fund Analyst.
