@@ -30,23 +30,28 @@ def generate_synthesis(ticker: str, news_text: str, technicals: str):
     """
     Sends data to Gemini 2.5 Flash-Lite to get a Buy/Sell synthesis.
     """
-    # Updated to the newer, more stable model
+    # Using the latest lightweight model for speed & reliability
     model = genai.GenerativeModel('gemini-2.5-flash-lite')
     
     prompt = f"""
     Role: Hedge Fund Analyst.
-    Task: Analyze {ticker} based ONLY on the data below.
+    Task: Analyze {ticker} based ONLY on the data provided below.
     
-    Data:
-    - Technicals: {technicals}
-    - News: {news_text}
+    Data Sources:
+    1. Technicals (Price, Options Sentiment, Prophet Forecast, Insider Trading): {technicals}
+    2. News Headlines: {news_text}
+    
+    Instructions:
+    - Synthesize the "Hard Data" (Prophet Trend, Options Ratio, Insider Buys) with the "Soft Data" (News Sentiment).
+    - If Prophet predicts UP and Insiders are Buying -> Strong BUY.
+    - If Prophet predicts DOWN and News is bad -> Strong SELL.
     
     Output Format: JSON ONLY. No markdown. No conversational text.
     Structure:
     {{
         "signal": "BUY" | "SELL" | "NEUTRAL",
         "confidence": <int 0-100>,
-        "reasoning": "<string max 20 words>"
+        "reasoning": "<string max 25 words>"
     }}
     """
     

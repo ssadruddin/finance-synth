@@ -4,10 +4,13 @@ from curl_cffi import requests as c_requests
 import random
 import time
 
-# Hardcoded list of market movers for the MVP Scanner
+# Expanded "Whole Market Proxy" (Top 50 S&P Stocks + Meme + Tech)
 TOP_TICKERS = [
-    "NVDA", "TSLA", "AAPL", "AMD", "MSFT", "GOOGL", "AMZN", "META", "NFLX", "INTC", 
-    "COIN", "PLTR", "GME", "AMC", "DIS", "BA", "SPY", "QQQ", "IWM", "VXX"
+    "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "BRK-B", "LLY", "AVGO",
+    "JPM", "XOM", "UNH", "V", "PG", "MA", "JNJ", "HD", "MRK", "COST",
+    "ABBV", "CVX", "CRM", "BAC", "WMT", "AMD", "ACN", "LIN", "PEP", "TMO",
+    "MCD", "DIS", "CSCO", "ABT", "INTC", "INTU", "VZ", "CMCSA", "AMGN", "PFE",
+    "IBM", "PM", "QCOM", "NEE", "TXN", "SPY", "QQQ", "IWM", "GME", "AMC"
 ]
 
 def get_market_movers():
@@ -16,14 +19,11 @@ def get_market_movers():
 
 def _get_session():
     """
-    Creates a highly realistic Chrome browser session to bypass Yahoo 429 errors.
+    Creates a highly realistic Chrome browser session to bypass bot detection.
     """
-    # We impersonate Chrome 110 to look like a real user
     session = c_requests.Session(impersonate="chrome110")
     session.headers.update({
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.5",
     })
     return session
 
@@ -32,11 +32,9 @@ def get_options_data(ticker: str):
     Fetches basic options statistics using the secure session.
     """
     try:
-        # Use the specialized session
         session = _get_session()
         stock = yf.Ticker(ticker, session=session)
         
-        # Check if options exist
         if not stock.options:
             return {"status": "No options chain found"}
             
@@ -60,33 +58,37 @@ def get_options_data(ticker: str):
             "sentiment": "BEARISH" if pc_ratio > 1.0 else "BULLISH"
         }
     except Exception as e:
-        # Return a soft error so the dashboard doesn't crash entirely
         return {"error": f"Options fetch failed: {str(e)}"}
 
 def get_market_data(ticker: str):
     """
-    Fetches OHLCV, Volatility, and Options Data.
+    Fetches OHLCV data (6 months for Prophet), Volatility, and Options Data.
     """
     try:
         # Random sleep to prevent "Burst" detection from Yahoo
-        time.sleep(random.uniform(0.1, 0.5))
+        time.sleep(random.uniform(0.1, 0.3))
         
-        # Pass the custom session
         session = _get_session()
         stock = yf.Ticker(ticker, session=session)
         
-        # Fetch 1 month of history
-        df = stock.history(period="1mo")
+        # Fetch 6 months of history for Prophet forecasting
+        df = stock.history(period="6mo")
         
         if df.empty:
             return {"error": "No data found (Yahoo Blocked Request)"}
         
-        # Calculate Volatility (Standard Deviation of Close price)
         volatility = df['Close'].std()
         latest = df.iloc[-1]
         
         # Fetch Options Data
         options = get_options_data(ticker)
+        
+        # Format history for JSON transfer (Date as string)
+        # Reset index to make Date a column, then convert to dict
+        history_dict = df.reset_index().to_dict(orient='list')
+        # Convert Timestamps to strings for JSON serialization
+        if 'Date' in history_dict:
+            history_dict['Date'] = [str(d) for d in history_dict['Date']]
         
         return {
             "current_price": round(latest['Close'], 2),
@@ -94,7 +96,7 @@ def get_market_data(ticker: str):
             "volatility_30d": round(volatility, 2),
             "trend": "UP" if latest['Close'] > df.iloc[0]['Close'] else "DOWN",
             "options_summary": options,
-            "history": df.tail(5).to_dict() 
+            "history": history_dict # Passing full history for Prophet
         }
     except Exception as e:
         print(f"Error fetching market data for {ticker}: {e}")

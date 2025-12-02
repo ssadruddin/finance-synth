@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from services.market_data import get_market_data, get_market_movers
 from services.news_data import get_news_data
+from services.insider_data import get_insider_sentiment
 import os
 import uvicorn
 
@@ -18,7 +19,7 @@ def get_movers():
 @app.get("/fetch/{ticker}")
 def fetch_ticker_data(ticker: str):
     """
-    Aggregates market data, options, and news for a specific ticker.
+    Aggregates market data, options, news, and insider activity for a specific ticker.
     """
     # 1. Get Stock Price, Volatility & Options
     market = get_market_data(ticker)
@@ -26,10 +27,14 @@ def fetch_ticker_data(ticker: str):
     # 2. Get News Headlines
     news = get_news_data(ticker)
     
+    # 3. Get Insider Sentiment
+    insider = get_insider_sentiment(ticker)
+    
     return {
         "ticker": ticker.upper(),
         "market_data": market,
-        "news_data": news
+        "news_data": news,
+        "insider_data": insider
     }
 
 if __name__ == "__main__":
