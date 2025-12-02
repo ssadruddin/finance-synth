@@ -6,3 +6,7 @@ google-generativeai
 google-cloud-storage
 python-multipart
 pydantic
+requests
+prophet
+pandas
+numpy
