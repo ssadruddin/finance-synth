@@ -6,3 +6,5 @@ curl_cffi
 requests
 pandas
 pydantic
+lxml
+html5lib
