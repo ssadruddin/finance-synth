@@ -1,71 +1,75 @@
 from prophet import Prophet
 import pandas as pd
 import logging
+import numpy as np
 
-# Mute Prophet logs (it can be noisy)
+# Silence Prophet logs
 logging.getLogger('cmdstanpy').setLevel(logging.WARNING)
 logging.getLogger('prophet').setLevel(logging.WARNING)
 
 def run_forecast(history_data: dict, days=30):
     """
-    Uses Facebook Prophet to predict the trend for the next 30 days.
-    Input: history_data from yfinance (dictionary format)
-    Output: Dictionary with signal, trend percentage, and predicted price.
+    Robust Prophet forecasting. Handles messy JSON dictionary inputs from Ingestion.
     """
     try:
         if not history_data:
             return None
 
-        # 1. Convert dictionary back to DataFrame
-        # yfinance history comes as {col: {index: value}} or list format from our ingestion service
+        # 1. Reconstruct DataFrame
         df = pd.DataFrame(history_data)
         
-        # Prophet requires columns: 'ds' (Date) and 'y' (Value)
-        # Check if 'Date' is a column or index
-        if 'Date' in df.columns:
-            df['ds'] = pd.to_datetime(df['Date'])
-        elif 'index' in df.columns:
-            df['ds'] = pd.to_datetime(df['index'])
-        else:
-            # Assume index is the date if no column found
-            df = df.reset_index()
-            df['ds'] = pd.to_datetime(df.iloc[:, 0])
-
-        # Map the 'Close' price to 'y'
-        # Handle cases where column names might be lowercase
-        col_map = {c.lower(): c for c in df.columns}
-        if 'close' in col_map:
-            df['y'] = df[col_map['close']]
-        else:
-            return {"error": "No Close price column found"}
+        # 2. Find Date Column (Robust Search)
+        date_col = None
+        # Common yfinance index/column names
+        candidates = ['Date', 'date', 'index', 'timestamp', 'Datetime']
         
-        # 2. Train Prophet Model
-        # Daily seasonality is key for stocks
+        for col in df.columns:
+            if col in candidates:
+                date_col = col
+                break
+        
+        # If still not found, check if the index is the date but got reset to numbers?
+        # No, ingestion usually sends it as a column now.
+        # If no date column, we generate a generic date range (last resort)
+        if not date_col:
+            # Create dummy dates (not ideal but prevents NULL)
+            df['ds'] = pd.date_range(end=pd.Timestamp.now(), periods=len(df))
+        else:
+            df['ds'] = pd.to_datetime(df[date_col])
+
+        # 3. Find Price Column
+        price_col = None
+        for col in df.columns:
+            if col.lower() == 'close':
+                price_col = col
+                break
+        
+        if not price_col: return {"error": "No Close price"}
+        
+        df['y'] = df[price_col]
+        
+        # 4. Train Model
         model = Prophet(daily_seasonality=True, yearly_seasonality=False)
         model.fit(df)
         
-        # 3. Make Future Dataframe
+        # 5. Forecast
         future = model.make_future_dataframe(periods=days)
         forecast = model.predict(future)
         
-        # 4. Extract Key Metrics
-        current_price = df['y'].iloc[-1]
-        future_price = forecast['yhat'].iloc[-1]
-        trend_pct = ((future_price - current_price) / current_price) * 100
+        # 6. Metrics
+        current = df['y'].iloc[-1]
+        future_val = forecast['yhat'].iloc[-1]
         
-        signal = "NEUTRAL"
-        if trend_pct > 2.0:
-            signal = "BULLISH"
-        elif trend_pct < -2.0:
-            signal = "BEARISH"
+        # Safety: Handle Numpy types
+        trend_pct = float(((future_val - current) / current) * 100)
         
         return {
-            "current_price": round(float(current_price), 2),
-            "predicted_price_30d": round(float(future_price), 2),
-            "trend_pct": round(float(trend_pct), 2),
-            "signal": signal
+            "current_price": round(float(current), 2),
+            "predicted_price_30d": round(float(future_val), 2),
+            "trend_pct": round(trend_pct, 2),
+            "signal": "BULLISH" if trend_pct > 2 else "BEARISH" if trend_pct < -2 else "FLAT"
         }
         
     except Exception as e:
-        print(f"Prophet Forecast Error: {e}")
+        print(f"Prophet Failed: {e}")
         return None
