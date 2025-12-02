@@ -1,15 +1,16 @@
 from fastapi import FastAPI
 from pydantic import BaseModel
 from services.synthesis import generate_synthesis
+from services.forecasting import run_forecast
+from services.storage import save_scan_result
 import os
 import requests
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import List, Optional
 
 app = FastAPI(title="Finance Synth Brain")
 
-# URL for the Ingestion Service (matches the Cloud Run pattern)
 INGESTION_URL = os.getenv("INGESTION_URL", "https://finance-ingestion-1014670225936.us-east1.run.app")
 
 class AnalyzeRequest(BaseModel):
@@ -17,38 +18,53 @@ class AnalyzeRequest(BaseModel):
 
 @app.get("/")
 def health_check():
-    # Debug info to ensure keys are loaded
-    key_status = "Loaded" if os.getenv("GEMINI_API_KEY") else "MISSING"
-    return {"status": "Brain is pulsing", "key_status": key_status, "ingestion_url": INGESTION_URL}
+    return {"status": "Brain is pulsing", "ingestion_url": INGESTION_URL}
 
 def _analyze_single_ticker_helper(ticker: str):
     """
-    Helper function to fetch data and run synthesis for a single ticker.
+    Orchestrates the full analysis pipeline:
+    1. Fetch Data (Ingestion)
+    2. Quantitative Forecast (Prophet)
+    3. Qualitative Synthesis (Gemini)
     """
     try:
-        # 1. Fetch Data from Ingestion Service
-        # We set a timeout to prevent hanging threads
-        ingest_resp = requests.get(f"{INGESTION_URL}/fetch/{ticker}", timeout=45)
+        # 1. Fetch Data (Price + Options + News + Insider)
+        # Increased timeout for heavy data load
+        ingest_resp = requests.get(f"{INGESTION_URL}/fetch/{ticker}", timeout=60)
         
-        if ingest_resp.status_code != 200:
-            print(f"Ingestion failed for {ticker}: {ingest_resp.status_code}")
+        if ingest_resp.status_code != 200: 
+            print(f"Ingestion failed for {ticker}")
             return None
         
         real_data = ingest_resp.json()
+        market_data = real_data.get("market_data", {})
+        news_summary = real_data.get("news_data", "")
+        insider_data = real_data.get("insider_data", {})
         
-        # Safe extraction of data
-        news_summary = real_data.get("news_data", "No news found")
-        technicals = json.dumps(real_data.get("market_data", {}))
+        # 2. Run Prophet Forecast (Quantitative)
+        # We pass the historical data dictionary
+        forecast = run_forecast(market_data.get("history", {}))
         
-        # 2. Synthesize with Gemini
-        result = generate_synthesis(ticker, news_summary, technicals)
-        result["ticker"] = ticker
+        # 3. Run Gemini Synthesis (Qualitative)
+        # We pass a rich context object to Gemini so it sees the math
+        technicals_payload = {
+            "current_price": market_data.get("current_price"),
+            "options_sentiment": market_data.get("options_summary"),
+            "prophet_forecast": forecast,
+            "insider_activity": insider_data
+        }
         
-        # 3. Add Raw Data for Display in Frontend
-        result["price"] = real_data.get("market_data", {}).get("current_price")
-        result["options"] = real_data.get("market_data", {}).get("options_summary")
-        return result
-
+        ai_result = generate_synthesis(ticker, news_summary, json.dumps(technicals_payload))
+        
+        # 4. Merge Results for Frontend Display
+        ai_result["ticker"] = ticker
+        ai_result["price"] = market_data.get("current_price")
+        ai_result["prophet"] = forecast
+        ai_result["insider"] = insider_data
+        ai_result["options"] = market_data.get("options_summary")
+        
+        return ai_result
+        
     except Exception as e:
         print(f"Pipeline Error {ticker}: {e}")
         return None
@@ -56,54 +72,45 @@ def _analyze_single_ticker_helper(ticker: str):
 @app.get("/dashboard")
 def get_dashboard():
     """
-    Scans market movers in parallel and returns a ranked list.
+    Scans the market, runs analysis, saves to Time Machine, and returns results.
     """
-    # 1. Get Candidate List from Ingestion
+    # 1. Get List
     try:
         movers_resp = requests.get(f"{INGESTION_URL}/market-movers", timeout=10)
         candidates = movers_resp.json().get("tickers", [])
-    except Exception as e:
-        print(f"Failed to fetch market movers: {e}")
-        # Fallback list if ingestion list endpoint fails
-        candidates = ["NVDA", "TSLA", "AAPL", "AMD", "MSFT"]
+    except:
+        candidates = ["NVDA", "AAPL", "TSLA", "AMD", "MSFT"]
 
-    # 2. Parallel Analysis
-    # We limit max_workers to 2 to prevent hitting Gemini API rate limits
+    # 2. Parallel Processing
+    # We limit to 2 workers to prevent OOM kills (Prophet is memory heavy) 
+    # and Rate Limits (Gemini)
     results = []
     with ThreadPoolExecutor(max_workers=2) as executor:
         future_to_ticker = {executor.submit(_analyze_single_ticker_helper, t): t for t in candidates}
-        
         for future in as_completed(future_to_ticker):
             data = future.result()
-            # Only add successful analyses
             if data and data.get("signal") != "ERROR":
                 results.append(data)
 
-    # 3. Ranking Logic (Buy > Sell > Neutral)
-    def sort_key(x):
-        sig = x.get("signal", "NEUTRAL")
-        conf = x.get("confidence", 0)
-        if sig == "BUY": return 300 + conf
-        if sig == "SELL": return 200 + conf
-        return 100 + conf
-
-    results.sort(key=sort_key, reverse=True)
+    # 3. Time Machine: Save the result for backtesting
+    if results:
+        final_payload = {
+            "timestamp": time.time(),
+            "count": len(results),
+            "top_stocks": results
+        }
+        # Fire and forget (don't block response)
+        save_scan_result(final_payload)
 
     return {"top_stocks": results}
 
 @app.post("/analyze")
 def analyze_stock(request: AnalyzeRequest):
-    """
-    Single stock analysis endpoint.
-    """
     res = _analyze_single_ticker_helper(request.ticker)
-    
     if not res:
-        return {"signal": "ERROR", "reasoning": "Analysis failed completely. Check backend logs."}
-        
+        return {"signal": "ERROR", "reasoning": "Analysis pipeline failed"}
     return res
 
 if __name__ == "__main__":
     import uvicorn
-    # Cloud Run injects PORT, default to 8080 for local testing
     uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
