@@ -21,95 +21,76 @@ def health_check():
     return {"status": "Brain is pulsing", "ingestion_url": INGESTION_URL}
 
 def _analyze_single_ticker_helper(ticker: str):
-    """
-    Orchestrates the full analysis pipeline:
-    1. Fetch Data (Ingestion)
-    2. Quantitative Forecast (Prophet)
-    3. Qualitative Synthesis (Gemini)
-    """
     try:
-        # 1. Fetch Data (Price + Options + News + Insider)
-        # Increased timeout for heavy data load
+        # 1. Fetch Data
         ingest_resp = requests.get(f"{INGESTION_URL}/fetch/{ticker}", timeout=60)
-        
-        if ingest_resp.status_code != 200: 
-            print(f"Ingestion failed for {ticker}")
-            return None
+        if ingest_resp.status_code != 200: return None
         
         real_data = ingest_resp.json()
         market_data = real_data.get("market_data", {})
         news_summary = real_data.get("news_data", "")
         insider_data = real_data.get("insider_data", {})
         
-        # 2. Run Prophet Forecast (Quantitative)
-        # We pass the historical data dictionary
+        # 2. Run Forecast
         forecast = run_forecast(market_data.get("history", {}))
         
-        # 3. Run Gemini Synthesis (Qualitative)
-        # We pass a rich context object to Gemini so it sees the math
+        # 3. Run Synthesis
         technicals_payload = {
             "current_price": market_data.get("current_price"),
             "options_sentiment": market_data.get("options_summary"),
             "prophet_forecast": forecast,
-            "insider_activity": insider_data
+            "insider_activity": insider_data,
+            "earnings_alert": market_data.get("earnings_alert")
         }
         
         ai_result = generate_synthesis(ticker, news_summary, json.dumps(technicals_payload))
         
-        # 4. Merge Results for Frontend Display
+        # 4. Merge for Frontend
         ai_result["ticker"] = ticker
         ai_result["price"] = market_data.get("current_price")
         ai_result["prophet"] = forecast
         ai_result["insider"] = insider_data
         ai_result["options"] = market_data.get("options_summary")
         
+        # Pass through Metadata for Heatmap & Catalysts
+        ai_result["sector"] = market_data.get("sector", "Unknown")
+        ai_result["market_cap"] = market_data.get("market_cap", 0)
+        ai_result["earnings_alert"] = market_data.get("earnings_alert", "None")
+        
         return ai_result
         
     except Exception as e:
-        print(f"Pipeline Error {ticker}: {e}")
+        print(f"Error {ticker}: {e}")
         return None
 
 @app.get("/dashboard")
 def get_dashboard():
-    """
-    Scans the market, runs analysis, saves to Time Machine, and returns results.
-    """
-    # 1. Get List
     try:
-        movers_resp = requests.get(f"{INGESTION_URL}/market-movers", timeout=10)
-        candidates = movers_resp.json().get("tickers", [])
+        movers = requests.get(f"{INGESTION_URL}/market-movers", timeout=10).json().get("tickers", [])
     except:
-        candidates = ["NVDA", "AAPL", "TSLA", "AMD", "MSFT"]
+        movers = ["NVDA", "AAPL", "TSLA"]
 
-    # 2. Parallel Processing
-    # We limit to 2 workers to prevent OOM kills (Prophet is memory heavy) 
-    # and Rate Limits (Gemini)
     results = []
     with ThreadPoolExecutor(max_workers=2) as executor:
-        future_to_ticker = {executor.submit(_analyze_single_ticker_helper, t): t for t in candidates}
+        future_to_ticker = {executor.submit(_analyze_single_ticker_helper, t): t for t in movers}
         for future in as_completed(future_to_ticker):
             data = future.result()
             if data and data.get("signal") != "ERROR":
                 results.append(data)
 
-    # 3. Time Machine: Save the result for backtesting
     if results:
         final_payload = {
             "timestamp": time.time(),
             "count": len(results),
             "top_stocks": results
         }
-        # Fire and forget (don't block response)
         save_scan_result(final_payload)
 
     return {"top_stocks": results}
 
 @app.post("/analyze")
 def analyze_stock(request: AnalyzeRequest):
-    res = _analyze_single_ticker_helper(request.ticker)
-    if not res:
-        return {"signal": "ERROR", "reasoning": "Analysis pipeline failed"}
-    return res
+    return _analyze_single_ticker_helper(request.ticker)
 
 if __name__ == "__main__":
     import uvicorn

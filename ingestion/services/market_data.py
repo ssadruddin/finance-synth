@@ -4,7 +4,7 @@ from curl_cffi import requests as c_requests
 import random
 import time
 
-# Fallback list if dynamic scrape fails
+# Fallback list
 FALLBACK_TICKERS = [
     "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "BRK-B", "LLY", "AVGO",
     "JPM", "XOM", "UNH", "V", "PG", "MA", "JNJ", "HD", "MRK", "COST", "ABBV", "CVX", "CRM", "BAC", "WMT"
@@ -12,7 +12,7 @@ FALLBACK_TICKERS = [
 
 def _get_session():
     """
-    Creates a highly realistic Chrome browser session to bypass bot detection.
+    Creates a highly realistic Chrome browser session.
     """
     session = c_requests.Session(impersonate="chrome110")
     session.headers.update({
@@ -24,13 +24,10 @@ def _get_session():
 
 def get_market_movers():
     """
-    Dynamically fetches the S&P 500 list from stockanalysis.com using a stealth browser session.
-    Returns a random sample of 25 tickers to ensure fresh variety on every scan.
+    Dynamically fetches the S&P 500 list from stockanalysis.com.
     """
     url = "https://stockanalysis.com/list/sp-500-stocks/"
-    
     try:
-        # 1. Use the stealth session to fetch the HTML (bypasses Cloudflare/403s)
         session = _get_session()
         response = session.get(url)
         
@@ -38,29 +35,21 @@ def get_market_movers():
             print(f"Scrape Failed: Status {response.status_code}")
             return FALLBACK_TICKERS
 
-        # 2. Parse the HTML table
-        # stockanalysis.com usually has one main table with 'Symbol' column
         dfs = pd.read_html(response.text)
-        
-        if not dfs:
-            print("No tables found in response")
-            return FALLBACK_TICKERS
+        if not dfs: return FALLBACK_TICKERS
             
         sp500_df = dfs[0]
-        
-        # Clean tickers (remove dots for yfinance, e.g. BRK.B -> BRK-B)
         tickers = sp500_df['Symbol'].astype(str).str.replace('.', '-', regex=False).tolist()
         
-        # Add high-volatility spice
         spice = ["GME", "AMC", "PLTR", "COIN", "MSTR", "VXX", "UVXY"]
         full_list = list(set(tickers + spice))
-        
-        # Randomize and pick 25
         random.shuffle(full_list)
-        return full_list[:25]
+        
+        # Return 20 for the dashboard scan
+        return full_list[:20]
         
     except Exception as e:
-        print(f"Dynamic Scrape Failed: {e}. Using Fallback.")
+        print(f"Dynamic Scrape Failed: {e}")
         return FALLBACK_TICKERS
 
 def get_options_data(ticker: str):
@@ -90,6 +79,22 @@ def get_market_data(ticker: str):
         df = stock.history(period="6mo")
         if df.empty: return {"error": "No data found"}
         
+        # Info (Sector, Earnings)
+        info = stock.info
+        sector = info.get("sector", "Unknown")
+        market_cap = info.get("marketCap", 0)
+        
+        # Earnings Date check (Catalyst Hunter)
+        # yfinance often returns earnings as a timestamp in 'calendar'
+        earnings_alert = "None"
+        try:
+            calendar = stock.calendar
+            if calendar and 'Earnings Date' in calendar:
+                # Just a simple flag if earnings are imminent
+                earnings_alert = "Upcoming"
+        except:
+            pass
+        
         latest = df.iloc[-1]
         options = get_options_data(ticker)
         
@@ -100,6 +105,9 @@ def get_market_data(ticker: str):
         return {
             "current_price": round(latest['Close'], 2),
             "volume": int(latest['Volume']),
+            "sector": sector,           # For Heatmap
+            "market_cap": market_cap,   # For Heatmap Sizing
+            "earnings_alert": earnings_alert, # For Catalyst Hunter
             "options_summary": options,
             "history": history_dict
         }
