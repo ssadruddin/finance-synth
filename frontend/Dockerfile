@@ -20,7 +20,11 @@ EXPOSE 8080
 
 # 7. CRITICAL: Run Streamlit on 0.0.0.0:8080
 # We use the $PORT environment variable if available, otherwise default to 8080
-CMD streamlit run app.py \
-    --server.port=8080 \
-    --server.address=0.0.0.0
+# We need to disable CORS and XSRF because Firebase sits in front of the container
+CMD ["streamlit", "run", "app.py", \
+    "--server.port=8080", \
+    "--server.address=0.0.0.0", \
+    "--server.enableCORS=false", \
+    "--server.enableXsrfProtection=false", \
+    "--server.enableWebsocketCompression=false"]
     
