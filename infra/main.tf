@@ -33,6 +33,27 @@ resource "google_artifact_registry_repository" "repo" {
 resource "google_storage_bucket" "data_lake" {
   name          = "${var.project_id}-data-lake"
   location      = var.region
+  force_destroy = false
+  uniform_bucket_level_access = true
+}
+# ... (Keep existing provider/backend blocks) ...
+
+# Ensure google-beta is present (Required for Firebase)
+provider "google-beta" {
+  project = var.project_id
+  region  = var.region
+}
+
+# 1. Create the Hosting Site for Finance
+# This creates a "sub-site" in your existing project (e.g., vylos-finance.web.app)
+resource "google_firebase_hosting_site" "finance_app" {
+  provider = google-beta
+  project  = var.project_id
+  site_id  = "vylos-finance"  # This will be your internal ID
+}
+
+# ... (Keep your existing Artifact Registry and Storage Buckets) ...
+  location      = var.region
   force_destroy = false # Prevent accidental deletion of data
 
   uniform_bucket_level_access = true

@@ -1,0 +1,14 @@
+{
+  "projects": {
+    "default": "vylos-launchpad"
+  },
+  "targets": {
+    "vylos-launchpad": {
+      "hosting": {
+        "finance": [
+          "vylos-finance"
+        ]
+      }
+    }
+  }
+}
