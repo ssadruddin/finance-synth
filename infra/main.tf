@@ -32,6 +32,10 @@ resource "google_artifact_registry_repository" "repo" {
 # 3. Storage Bucket (The "Hard Drive" for DuckDB & Data Lake)
 resource "google_storage_bucket" "data_lake" {
   name          = "${var.project_id}-data-lake"
+  location      = var.region
+  force_destroy = false
+  uniform_bucket_level_access = true
+}
 # ... (Keep existing provider/backend blocks) ...
 
 # Ensure google-beta is present (Required for Firebase)
