@@ -1,9 +1,9 @@
 {
   "projects": {
-    "default": "vylos-launchpad"
+    "default": "ai-stock-scrapingtoolset"
   },
   "targets": {
-    "vylos-launchpad": {
+    "ai-stock-scrapingtoolset": {
       "hosting": {
         "finance": [
           "vylos-finance"
