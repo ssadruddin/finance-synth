@@ -1,4 +1,4 @@
-name: Build and Deploy to Cloud Run
+name: Build and Deploy Finance App
 
 on:
   push:
@@ -7,6 +7,7 @@ on:
 env:
   REGION: us-east1
   GAR_REPO: finance-synth-repo
+  PROJECT_ID: vylos-launchpad # Hardcoding or using secret is fine
 
 jobs:
   deploy:
@@ -32,48 +33,53 @@ jobs:
         run: |-
           gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
 
-      # --- SERVICE 1: FRONTEND ---
+      # --- SERVICE 1: FRONTEND (Cloud Run) ---
+      # We MUST deploy this container because Streamlit needs Python to run.
       - name: Build and Push Frontend
         run: |-
-          docker build -t ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/frontend:latest ./frontend
-          docker push ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/frontend:latest
+          docker build -t ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.GAR_REPO }}/frontend:latest ./frontend
+          docker push ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.GAR_REPO }}/frontend:latest
 
-      - name: Deploy Frontend
+      - name: Deploy Frontend Container
         uses: google-github-actions/deploy-cloudrun@v2
         with:
           service: finance-frontend
-          image: ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/frontend:latest
+          image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.GAR_REPO }}/frontend:latest
           region: ${{ env.REGION }}
           flags: '--allow-unauthenticated'
 
-      # --- SERVICE 2: BACKEND (The Brain) ---
+      # --- SERVICE 2: BACKEND ---
       - name: Build and Push Backend
         run: |-
-          docker build -t ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/backend:latest ./backend
-          docker push ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/backend:latest
+          docker build -t ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.GAR_REPO }}/backend:latest ./backend
+          docker push ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.GAR_REPO }}/backend:latest
 
-      - name: Deploy Backend
+      - name: Deploy Backend Container
         uses: google-github-actions/deploy-cloudrun@v2
         with:
           service: finance-backend
-          image: ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/backend:latest
+          image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.GAR_REPO }}/backend:latest
           region: ${{ env.REGION }}
-          # We pass the bucket name and API key to the container here
           env_vars: |
-            GCS_BUCKET_NAME=${{ secrets.GCP_PROJECT_ID }}-data-lake
+            GCS_BUCKET_NAME=${{ env.PROJECT_ID }}-data-lake
             GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}
           flags: '--allow-unauthenticated'
 
-      # --- SERVICE 3: INGESTION (The Gatherer) ---
+      # --- SERVICE 3: INGESTION ---
       - name: Build and Push Ingestion
         run: |-
-          docker build -t ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/ingestion:latest ./ingestion
-          docker push ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/ingestion:latest
+          docker build -t ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.GAR_REPO }}/ingestion:latest ./ingestion
+          docker push ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.GAR_REPO }}/ingestion:latest
 
-      - name: Deploy Ingestion
+      - name: Deploy Ingestion Container
         uses: google-github-actions/deploy-cloudrun@v2
         with:
           service: finance-ingestion
-          image: ${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.GAR_REPO }}/ingestion:latest
+          image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.GAR_REPO }}/ingestion:latest
           region: ${{ env.REGION }}
           flags: '--allow-unauthenticated'
+
+      # --- NEW STEP: UPDATE FIREBASE ROUTING ---
+      # This points finance.vylos.ca -> Cloud Run
+      - name: Deploy Firebase Config
+        run: npx firebase-tools deploy --only hosting:finance --project vylos-launchpad --non-interactive
