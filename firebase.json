@@ -1,0 +1,16 @@
+{
+  "hosting": [
+    {
+      "target": "finance",
+      "rewrites": [
+        {
+          "source": "**",
+          "run": {
+            "serviceId": "finance-frontend",
+            "region": "us-east1"
+          }
+        }
+      ]
+    }
+  ]
+}
