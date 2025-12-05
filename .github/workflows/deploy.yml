@@ -5,9 +5,10 @@ on:
     branches: [ "main" ]
 
 env:
+  # CRITICAL: Pointing back to the correct home project
+  PROJECT_ID: ai-stock-scrapingtoolset 
   REGION: us-east1
   GAR_REPO: finance-synth-repo
-  PROJECT_ID: vylos-launchpad # Hardcoding or using secret is fine
 
 jobs:
   deploy:
@@ -34,7 +35,6 @@ jobs:
           gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
 
       # --- SERVICE 1: FRONTEND (Cloud Run) ---
-      # We MUST deploy this container because Streamlit needs Python to run.
       - name: Build and Push Frontend
         run: |-
           docker build -t ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.GAR_REPO }}/frontend:latest ./frontend
@@ -79,7 +79,7 @@ jobs:
           region: ${{ env.REGION }}
           flags: '--allow-unauthenticated'
 
-      # --- NEW STEP: UPDATE FIREBASE ROUTING ---
-      # This points finance.vylos.ca -> Cloud Run
+      # --- UPDATE FIREBASE ROUTING ---
+      # Note: We point to the OLD project ID here
       - name: Deploy Firebase Config
-        run: npx firebase-tools deploy --only hosting:finance --project vylos-launchpad --non-interactive
+        run: npx firebase-tools deploy --only hosting:finance --project ai-stock-scrapingtoolset --non-interactive
