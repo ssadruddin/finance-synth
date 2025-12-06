@@ -29,7 +29,7 @@ if not firebase_admin._apps:
             # Initialize the App instance. We specify the project ID here.
             firebase_admin.initialize_app(cred, {
                 'projectId': ISSUER_PROJECT_ID
-            }, name='vylos-launchpad')
+            })
             print("Auth: Connected to Launchpad Verifier.")
         else:
             print("Auth Error: No FIREBASE_AUTH_KEY found in environment.")
@@ -93,4 +93,5 @@ def require_auth():
         st.stop()
         
     return user
+
 
