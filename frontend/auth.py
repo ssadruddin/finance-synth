@@ -4,37 +4,79 @@ from firebase_admin import credentials, auth
 import os
 import json
 
-# Initialize Firebase
+# --- CRITICAL: EXTERNAL PROJECT CONFIGURATION ---
+# The project ID of the Firebase App that ISSUES the tokens (the Launchpad).
+# This tells the verifier which project's public keys to use.
+ISSUER_PROJECT_ID = "vylos-launchpad"
+
+# Initialize Firebase Admin with the Launchpad's Credentials
 if not firebase_admin._apps:
     try:
         key_json = os.getenv("FIREBASE_AUTH_KEY")
+        
         if key_json:
-            cred = credentials.Certificate(json.loads(key_json))
-            firebase_admin.initialize_app(cred)
+            cred_dict = json.loads(key_json)
+            # Use the Certificate of the Launchpad project
+            cred = credentials.Certificate(cred_dict)
+            
+            # Initialize the App instance. We specify the project ID here.
+            firebase_admin.initialize_app(cred, {
+                'projectId': ISSUER_PROJECT_ID
+            }, name='launchpad_verifier')
+            print("Auth: Connected to Launchpad Verifier.")
         else:
-            # Fallback for local testing if needed, though strictly we want the key
-            print("Auth Warning: No FIREBASE_AUTH_KEY found.")
+            print("Auth Error: No FIREBASE_AUTH_KEY found in environment.")
+            
     except Exception as e:
-        print(f"Firebase Init Error: {e}")
+        print(f"Firebase Init Error (Launchpad): {e}")
 
 def get_token_from_url():
-    """Robustly retrieves token from URL query parameters."""
+    """Retrieves token from URL query parameters."""
     try:
-        # Streamlit 1.30+
-        return st.query_params.get("token", None)
+        query_params = st.query_params
+        return query_params.get("token", None)
     except:
-        try:
-            # Older Streamlit versions
-            params = st.experimental_get_query_params()
-            return params.get("token", [None])[0]
-        except:
-            return None
+        return None
 
-def validate_token(token):
-    """Verifies the ID token with Firebase."""
-    if not token: return None
+def check_auth():
+    """
+    Verifies token against the Vylos Launchpad project.
+    """
+    token = get_token_from_url()
+    
+    if not token:
+        return None
+        
     try:
-        return auth.verify_id_token(token)
+        # Get the specific app instance initialized with Launchpad's credentials
+        launchpad_app = firebase_admin.get_app('launchpad_verifier')
+        
+        # Verify the ID token, forcing it to look up keys against the Launchpad project
+        decoded_token = auth.verify_id_token(token, app=launchpad_app)
+        
+        # Optional: Verify the token was issued for the correct audience (your finance project ID)
+        # This is a secondary check, verify_id_token handles the primary verification.
+        
+        print(f"Token Verified. User: {decoded_token.get('email')}")
+        return decoded_token
+    
     except Exception as e:
         print(f"Token Verification Failed: {e}")
         return None
+
+def require_auth():
+    """
+    Strict Gatekeeper.
+    """
+    user = check_auth()
+    if not user:
+        # Clear the invalid token from URL
+        st.query_params.clear()
+        
+        st.error("🔒 Access Denied. Please login via Vylos Launchpad.")
+        
+        st.link_button("Go to Launchpad", "https://vylos.ca")
+        st.markdown('<meta http-equiv="refresh" content="2;url=https://vylos.ca">', unsafe_allow_html=True)
+        st.stop()
+        
+    return user
