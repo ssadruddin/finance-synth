@@ -10,87 +10,83 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 app = FastAPI(title="Finance Synth Brain")
-
 INGESTION_URL = os.getenv("INGESTION_URL", "https://finance-ingestion-1014670225936.us-east1.run.app")
 
 class AnalyzeRequest(BaseModel):
     ticker: str
 
 @app.get("/")
-def health_check():
-    return {"status": "Brain is pulsing", "ingestion_url": INGESTION_URL}
+def health_check(): return {"status": "Brain Online"}
 
-def _analyze_single_ticker_helper(ticker: str):
+def _analyze_helper(ticker: str, macro=None, mode="lite"):
     try:
         # 1. Fetch Data
-        ingest_resp = requests.get(f"{INGESTION_URL}/fetch/{ticker}", timeout=60)
-        if ingest_resp.status_code != 200: return None
+        resp = requests.get(f"{INGESTION_URL}/fetch/{ticker}", timeout=60)
+        if resp.status_code != 200: return None
         
-        real_data = ingest_resp.json()
-        market_data = real_data.get("market_data", {})
-        news_summary = real_data.get("news_data", "")
-        insider_data = real_data.get("insider_data", {})
+        data = resp.json()
+        mkt = data.get("market_data", {})
         
-        # 2. Run Forecast
-        forecast = run_forecast(market_data.get("history", {}))
+        # 2. Forecast
+        forecast = run_forecast(mkt.get("history", {}))
         
-        # 3. Run Synthesis
-        technicals_payload = {
-            "current_price": market_data.get("current_price"),
-            "options_sentiment": market_data.get("options_summary"),
-            "prophet_forecast": forecast,
-            "insider_activity": insider_data,
-            "earnings_alert": market_data.get("earnings_alert")
+        # 3. Synthesize
+        payload = {
+            "price": mkt.get("current_price"),
+            "options": mkt.get("options_summary"),
+            "prophet": forecast,
+            "insider": data.get("insider_data"),
+            "politics": data.get("political_data"),
+            "social": data.get("social_data"),
+            "macro": macro
         }
         
-        ai_result = generate_synthesis(ticker, news_summary, json.dumps(technicals_payload))
+        result = generate_synthesis(ticker, data.get("news_data", ""), json.dumps(payload), mode=mode)
         
-        # 4. Merge for Frontend
-        ai_result["ticker"] = ticker
-        ai_result["price"] = market_data.get("current_price")
-        ai_result["prophet"] = forecast
-        ai_result["insider"] = insider_data
-        ai_result["options"] = market_data.get("options_summary")
+        # 4. Merge for UI
+        result["ticker"] = ticker
+        result["price"] = mkt.get("current_price")
+        result["prophet"] = forecast
+        result["insider"] = data.get("insider_data")
+        result["politics"] = data.get("political_data")
+        result["social"] = data.get("social_data")
+        result["options"] = mkt.get("options_summary")
+        result["sector"] = mkt.get("sector")
+        result["market_cap"] = mkt.get("market_cap")
+        result["earnings_alert"] = mkt.get("earnings_alert")
         
-        # Pass through Metadata for Heatmap & Catalysts
-        ai_result["sector"] = market_data.get("sector", "Unknown")
-        ai_result["market_cap"] = market_data.get("market_cap", 0)
-        ai_result["earnings_alert"] = market_data.get("earnings_alert", "None")
-        
-        return ai_result
-        
+        return result
     except Exception as e:
         print(f"Error {ticker}: {e}")
         return None
 
 @app.get("/dashboard")
 def get_dashboard():
-    try:
-        movers = requests.get(f"{INGESTION_URL}/market-movers", timeout=10).json().get("tickers", [])
-    except:
-        movers = ["NVDA", "AAPL", "TSLA"]
+    # 1. Fetch Global Macro
+    try: macro = requests.get(f"{INGESTION_URL}/macro", timeout=20).json()
+    except: macro = {}
+    
+    # 2. Fetch List
+    try: tickers = requests.get(f"{INGESTION_URL}/market-movers", timeout=10).json().get("tickers", [])
+    except: tickers = ["NVDA", "TSLA", "AAPL", "AMD", "MSFT"]
 
+    # 3. Parallel Scan (Lite Model)
     results = []
     with ThreadPoolExecutor(max_workers=2) as executor:
-        future_to_ticker = {executor.submit(_analyze_single_ticker_helper, t): t for t in movers}
-        for future in as_completed(future_to_ticker):
-            data = future.result()
-            if data and data.get("signal") != "ERROR":
-                results.append(data)
+        futures = {executor.submit(_analyze_helper, t, macro, "lite"): t for t in tickers}
+        for f in as_completed(futures):
+            res = f.result()
+            if res and res.get("signal") != "ERROR": results.append(res)
 
-    if results:
-        final_payload = {
-            "timestamp": time.time(),
-            "count": len(results),
-            "top_stocks": results
-        }
-        save_scan_result(final_payload)
-
-    return {"top_stocks": results}
+    if results: save_scan_result({"timestamp": time.time(), "macro": macro, "data": results})
+    return {"top_stocks": results, "macro": macro}
 
 @app.post("/analyze")
 def analyze_stock(request: AnalyzeRequest):
-    return _analyze_single_ticker_helper(request.ticker)
+    # 4. Deep Dive (Pro Model + Macro)
+    try: macro = requests.get(f"{INGESTION_URL}/macro", timeout=5).json()
+    except: macro = {}
+    return _analyze_helper(request.ticker, macro, mode="pro")
 
 if __name__ == "__main__":
     import uvicorn
