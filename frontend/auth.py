@@ -5,8 +5,17 @@ import os
 import json
 
 # --- CRITICAL: EXTERNAL PROJECT CONFIGURATION ---
-# The project ID of the Firebase App that ISSUES the tokens (the Launchpad).
 ISSUER_PROJECT_ID = "vylos-launchpad"
+
+# 1. Define the valid Audiences (Acceptable Project IDs)
+# The Finance App must accept tokens issued for the Launchpad itself, 
+# as that is often the default audience when the token is generated.
+VALID_AUDIENCES = [
+    # 1. The ID of the Launchpad (The Issuer/Source)
+    ISSUER_PROJECT_ID,
+    # 2. Add the Finance App's Project ID here if tokens were issued for it
+    # os.getenv('GCP_PROJECT_ID', 'ai-stock-scrapingtoolset')
+]
 
 # Initialize Firebase Admin with the Launchpad's Credentials
 if not firebase_admin._apps:
@@ -29,9 +38,6 @@ if not firebase_admin._apps:
         print(f"Firebase Init Error (Launchpad): {e}")
 
 
-# Renamed validate_token to check_auth for clarity, but we need to match imports.
-# Renaming it back to check_auth and only exporting the functions needed.
-
 def get_token_from_url():
     """Retrieves token from URL query parameters."""
     try:
@@ -40,10 +46,9 @@ def get_token_from_url():
     except:
         return None
 
-# --- CRITICAL FIX: The function name needed by app.py is validate_token. ---
 def validate_token(token):
     """
-    Verifies token against the Vylos Launchpad project.
+    Verifies token against the Vylos Launchpad project, allowing multiple audiences.
     """
     if not token:
         return None
@@ -52,13 +57,18 @@ def validate_token(token):
         # Get the specific app instance initialized with Launchpad's credentials
         launchpad_app = firebase_admin.get_app('launchpad_verifier')
         
-        # Verify the ID token, forcing it to look up keys against the Launchpad project
-        decoded_token = auth.verify_id_token(token, app=launchpad_app)
+        # --- THE FIX: We explicitly whitelist the ISSUER_PROJECT_ID as a valid audience. ---
+        decoded_token = auth.verify_id_token(
+            token, 
+            app=launchpad_app,
+            audience=VALID_AUDIENCES
+        )
         
         print(f"Token Verified. User: {decoded_token.get('email')}")
         return decoded_token
     
     except Exception as e:
+        # This will now print the specific error (e.g., 'Audience mismatch') in the console
         print(f"Token Verification Failed: {e}")
         return None
 
