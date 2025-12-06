@@ -4,94 +4,95 @@ from firebase_admin import credentials, auth
 import os
 import json
 
-# --- CRITICAL: EXTERNAL PROJECT CONFIGURATION ---
+# --- CONFIGURATION ---
+# The Project ID of the Launchpad (Where the users live)
 ISSUER_PROJECT_ID = "vylos-launchpad"
 
-# 1. Define the valid Audiences (Acceptable Project IDs)
-# The Finance App must accept tokens issued for the Launchpad itself, 
-# as that is often the default audience when the token is generated.
-VALID_AUDIENCES = [
-    # 1. The ID of the Launchpad (The Issuer/Source)
-    ISSUER_PROJECT_ID,
-    # 2. Add the Finance App's Project ID here if tokens were issued for it
-    # os.getenv('GCP_PROJECT_ID', 'ai-stock-scrapingtoolset')
-]
-
-# Initialize Firebase Admin with the Launchpad's Credentials
+# --- 1. INITIALIZATION ---
 if not firebase_admin._apps:
     try:
+        print("Auth: Initializing Firebase...")
         key_json = os.getenv("FIREBASE_AUTH_KEY")
         
         if key_json:
+            # Load the Service Account Key from GitHub Secrets
             cred_dict = json.loads(key_json)
             cred = credentials.Certificate(cred_dict)
             
-            # Initialize the App instance. We specify the project ID here.
+            # Initialize checking against the Launchpad Project
             firebase_admin.initialize_app(cred, {
                 'projectId': ISSUER_PROJECT_ID
             })
-            print("Auth: Connected to Launchpad Verifier.")
+            print(f"Auth: Successfully initialized for project: {ISSUER_PROJECT_ID}")
         else:
-            print("Auth Error: No FIREBASE_AUTH_KEY found in environment.")
+            print("Auth CRITICAL ERROR: No FIREBASE_AUTH_KEY found in environment variables.")
             
     except Exception as e:
-        print(f"Firebase Init Error (Launchpad): {e}")
+        print(f"Auth CRITICAL ERROR during Init: {e}")
 
-
+# --- 2. HELPERS ---
 def get_token_from_url():
     """Retrieves token from URL query parameters."""
     try:
+        # Try modern Streamlit API
         query_params = st.query_params
-        return query_params.get("token", None)
+        token = query_params.get("token", None)
+        if token: return token
     except:
-        return None
+        pass
+    return None
 
 def validate_token(token):
     """
-    Verifies token against the Vylos Launchpad project, allowing multiple audiences.
+    Verifies token. Contains DEEP LOGGING to diagnose failures.
     """
     if not token:
+        print("Auth: No token found in URL.")
         return None
         
     try:
-        # Get the specific app instance initialized with Launchpad's credentials
-        launchpad_app = firebase_admin.get_app('launchpad_verifier')
+        print(f"Auth: Attempting to verify token (First 10 chars: {token[:10]}...)")
         
-        # --- THE FIX: We explicitly whitelist the ISSUER_PROJECT_ID as a valid audience. ---
-        decoded_token = auth.verify_id_token(
-            token, 
-            app=launchpad_app,
-            audience=VALID_AUDIENCES
-        )
+        # Verify the token
+        # We do NOT set check_revoked=True for now to reduce latency/complexity during debug
+        decoded_token = auth.verify_id_token(token)
         
-        print(f"Token Verified. User: {decoded_token.get('email')}")
+        email = decoded_token.get('email', 'Unknown')
+        print(f"Auth SUCCESS: Token valid for user {email}")
         return decoded_token
     
+    except auth.ExpiredIdTokenError:
+        print("Auth FAILED: Token has expired.")
+    except auth.RevokedIdTokenError:
+        print("Auth FAILED: Token has been revoked.")
+    except auth.InvalidIdTokenError as e:
+        print(f"Auth FAILED: Invalid ID Token. Details: {e}")
+    except ValueError as e:
+        print(f"Auth FAILED: Value Error (Format issue?). Details: {e}")
     except Exception as e:
-        # This will now print the specific error (e.g., 'Audience mismatch') in the console
-        print(f"Token Verification Failed: {e}")
-        return None
+        print(f"Auth FAILED: Unexpected error: {e}")
+        
+    return None
 
 def require_auth():
     """
     Strict Gatekeeper.
     """
-    # 1. Get token from URL
     token = get_token_from_url()
-    
-    # 2. Validate token
     user = validate_token(token)
 
     if not user:
-        # Clear the invalid token from URL
+        # Clear URL to prevent loop confusion
         st.query_params.clear()
         
-        st.error("🔒 Access Denied. Please login via Vylos Launchpad.")
+        # Access Denied UI
+        st.error("🔒 Access Denied")
+        st.warning("Authentication failed. Please check the logs if you are the developer.")
         
-        st.link_button("Go to Launchpad", "https://vylos.ca")
-        st.markdown('<meta http-equiv="refresh" content="2;url=https://vylos.ca">', unsafe_allow_html=True)
+        # Redirect Button
+        st.link_button("Return to Vylos Launchpad", "https://vylos.ca")
+        
+        # Stop App Execution
         st.stop()
         
     return user
-
-
