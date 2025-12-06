@@ -6,8 +6,7 @@ import re
 genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
 
 def extract_json(text):
-    try:
-        return json.loads(text)
+    try: return json.loads(text)
     except:
         match = re.search(r'\{.*\}', text, re.DOTALL)
         if match:
@@ -15,44 +14,42 @@ def extract_json(text):
             except: pass
     return None
 
-def generate_synthesis(ticker: str, news_text: str, technicals: str):
-    model = genai.GenerativeModel('gemini-2.5-flash-lite')
+def generate_synthesis(ticker: str, news_text: str, technicals: str, mode="lite"):
+    """
+    mode='lite' -> Gemini 2.5 Flash-Lite (Scanner)
+    mode='pro'  -> Gemini 2.5 Pro (Deep Dive)
+    """
+    model_name = 'gemini-2.5-flash-lite' if mode == 'lite' else 'gemini-2.5-pro'
+    model = genai.GenerativeModel(model_name)
     
     prompt = f"""
-    Role: Senior Derivatives Trader.
-    Task: Analyze {ticker}.
+    Role: Institutional Portfolio Manager.
+    Task: {'Quick Scan' if mode == 'lite' else 'Deep Dive Investment Memo'} for {ticker}.
     
-    Input Data:
-    - Technicals & Options Chain: {technicals}
-    - News: {news_text}
+    Data Packet:
+    {technicals}
+    News Wire:
+    {news_text}
     
-    Your Goal:
-    1. Determine BUY/SELL signal based on Prophet Trend + Insider Activity.
-    2. Recommend a specific OPTIONS STRATEGY based on the provided ATM strikes.
-       - If Bullish -> Recommend Long Call (Strike = ATM Call Strike).
-       - If Bearish -> Recommend Long Put (Strike = ATM Put Strike).
-       - If Neutral -> Recommend Iron Condor or Cash.
-       
+    Instructions:
+    1. Synthesize Prophet Trend, Options Ratio, Insider Trades, Politics, and Macro Regime.
+    2. Determine signal (BUY/SELL/NEUTRAL).
+    3. {'Be concise.' if mode == 'lite' else 'Think step-by-step. Debate the Bull/Bear case. Provide detailed reasoning.'}
+    4. Recommend an Options Strategy (e.g., 'Long Call' or 'Iron Condor') based on the ATM strikes provided in the data.
+    
     Output JSON ONLY:
     {{
         "signal": "BUY" | "SELL" | "NEUTRAL",
         "confidence": <int 0-100>,
-        "reasoning": "<string max 25 words>",
-        "strategy": "e.g. Buy $140 Call (Exp: 2025-01-20)"
+        "reasoning": "<{'Max 2 sentences' if mode == 'lite' else 'Detailed paragraph'}>",
+        "strategy": "<Specific Options Play using ATM strikes>"
     }}
     """
     
     try:
-        if not os.getenv("GEMINI_API_KEY"):
-            return {"signal": "ERROR", "reasoning": "Missing API Key"}
-
+        if not os.getenv("GEMINI_API_KEY"): return {"signal": "ERROR", "reasoning": "Missing API Key"}
         response = model.generate_content(prompt)
         data = extract_json(response.text)
-        
-        if not data:
-            return {"signal": "ERROR", "reasoning": "AI Parse Failed"}
-            
-        return data
-
+        return data if data else {"signal": "ERROR", "reasoning": "Parse Failed"}
     except Exception as e:
         return {"signal": "ERROR", "reasoning": str(e)}
