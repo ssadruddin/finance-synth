@@ -3,3 +3,4 @@ pandas
 google-cloud-logging
 plotly
 requests
+firebase-admin
