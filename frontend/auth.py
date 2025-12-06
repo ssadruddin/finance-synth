@@ -6,7 +6,6 @@ import json
 
 # --- CRITICAL: EXTERNAL PROJECT CONFIGURATION ---
 # The project ID of the Firebase App that ISSUES the tokens (the Launchpad).
-# This tells the verifier which project's public keys to use.
 ISSUER_PROJECT_ID = "vylos-launchpad"
 
 # Initialize Firebase Admin with the Launchpad's Credentials
@@ -16,7 +15,6 @@ if not firebase_admin._apps:
         
         if key_json:
             cred_dict = json.loads(key_json)
-            # Use the Certificate of the Launchpad project
             cred = credentials.Certificate(cred_dict)
             
             # Initialize the App instance. We specify the project ID here.
@@ -30,6 +28,10 @@ if not firebase_admin._apps:
     except Exception as e:
         print(f"Firebase Init Error (Launchpad): {e}")
 
+
+# Renamed validate_token to check_auth for clarity, but we need to match imports.
+# Renaming it back to check_auth and only exporting the functions needed.
+
 def get_token_from_url():
     """Retrieves token from URL query parameters."""
     try:
@@ -38,12 +40,11 @@ def get_token_from_url():
     except:
         return None
 
-def check_auth():
+# --- CRITICAL FIX: The function name needed by app.py is validate_token. ---
+def validate_token(token):
     """
     Verifies token against the Vylos Launchpad project.
     """
-    token = get_token_from_url()
-    
     if not token:
         return None
         
@@ -53,9 +54,6 @@ def check_auth():
         
         # Verify the ID token, forcing it to look up keys against the Launchpad project
         decoded_token = auth.verify_id_token(token, app=launchpad_app)
-        
-        # Optional: Verify the token was issued for the correct audience (your finance project ID)
-        # This is a secondary check, verify_id_token handles the primary verification.
         
         print(f"Token Verified. User: {decoded_token.get('email')}")
         return decoded_token
@@ -68,7 +66,12 @@ def require_auth():
     """
     Strict Gatekeeper.
     """
-    user = check_auth()
+    # 1. Get token from URL
+    token = get_token_from_url()
+    
+    # 2. Validate token
+    user = validate_token(token)
+
     if not user:
         # Clear the invalid token from URL
         st.query_params.clear()
